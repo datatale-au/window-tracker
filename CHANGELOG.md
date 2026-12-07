@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.3
+
+- Reload All Windows: every window reloads itself as soon as its Claude sessions are idle (panel `...` menu)
+- Offers once to show every Claude session on your phone (Claude Code Remote Control), with a command to turn it on later
+
+## 1.0.2
+
+- The tracker side bar keeps the same width in every window: resize it in one and the others follow (`vsTracker.syncWidth`)
+
 ## 1.0.1
 
 - Works with VS Code instances started with their own `--user-data-dir`: switching goes to the right instance

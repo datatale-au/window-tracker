@@ -10,6 +10,14 @@ const docs = require('./docs');
 const { lastAssistantText } = require('./transcript');
 
 const FOCUS_REQUEST = path.join(store.ROOT, 'focus-request.json');
+// The side bar width every window should match, written by whichever window was last resized by hand.
+const WIDTH_TARGET = path.join(store.ROOT, 'width.json');
+const WIDTH_STEP = 60;
+// Asks every window to reload once its Claude sessions are idle, e.g. after an extension update.
+const RELOAD_REQUEST = path.join(store.ROOT, 'reload-request.json');
+const RELOAD_EXPIRY_MS = 3 * 60 * 60_000;
+const BUSY = new Set(['working', 'background', 'question', 'input']); // a reload would lose this
+ // VS Code resizes a part in 60px steps and offers nothing finer
 
 const STATES = {
   question: { label: 'Asking you a question', waiting: true },
@@ -59,6 +67,7 @@ function activate(context) {
     else if (msg.type === 'tile') arrange('tile');
     else if (msg.type === 'stack') arrange('stack');
     else if (msg.type === 'focusDoc') docs.focus(context.extensionPath, msg.hwnd);
+    else if (msg.type === 'width') onPanelWidth(msg.width, msg.initial);
   });
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 1000);
   status.command = 'vsTracker.focusNext';
@@ -162,6 +171,7 @@ function activate(context) {
   // Grid order is by name so windows keep their place; when stacking, this
   // window goes last so it ends up on top.
   async function arrange(mode) {
+    quietUntil = Date.now() + 5000; // tiling can squeeze this side bar; that is not a hand resize
     const byName = [...windows].sort((a, b) => a.name.localeCompare(b.name));
     const order = mode === 'tile' ? byName : [...byName.filter((w) => w.id !== selfId), ...byName.filter((w) => w.id === selfId)];
     try {
@@ -174,6 +184,94 @@ function activate(context) {
     }
   }
 
+  // ---- Side bar width sync ----
+  // A hand resize in the focused window becomes the shared target. Other windows match it
+  // straight away if they are in the background, or when their tracker panel next opens.
+  // VS Code has no way to set a width, so we focus the panel and step it 60px at a time,
+  // measuring after each step, until it is within half a step of the target.
+  let panelWidth = 0;
+  let widthWaiters = [];
+  let syncing = false;
+  let quietUntil = 0; // ignore our own resizes, and tiling, for a moment
+  let widthTimer = null;
+
+  const syncOn = () => vscode.workspace.getConfiguration('vsTracker').get('syncWidth');
+
+  function readTarget() {
+    try { return JSON.parse(fs.readFileSync(WIDTH_TARGET, 'utf8')); } catch { return null; }
+  }
+
+  function onPanelWidth(width, initial) {
+    panelWidth = width;
+    const waiters = widthWaiters;
+    widthWaiters = [];
+    waiters.forEach((r) => r(width));
+    if (!syncOn()) return;
+    if (initial) return void setTimeout(() => matchWidth(false), 300); // panel just opened
+    if (syncing || Date.now() < quietUntil || !vscode.window.state.focused) return;
+    clearTimeout(widthTimer);
+    widthTimer = setTimeout(() => {
+      if (syncing || Date.now() < quietUntil || !vscode.window.state.focused || !panel.visible()) return;
+      const t = readTarget();
+      if (t && Math.abs(t.width - panelWidth) < 4) return;
+      try { fs.writeFileSync(WIDTH_TARGET, JSON.stringify({ width: panelWidth, from: selfId, ts: Date.now() })); } catch {}
+    }, 700); // wait for the drag to finish
+  }
+
+  function nextWidth(ms) {
+    return new Promise((resolve) => {
+      const t = setTimeout(() => { widthWaiters = widthWaiters.filter((r) => r !== done); resolve(null); }, ms);
+      const done = (w) => { clearTimeout(t); resolve(w); };
+      widthWaiters.push(done);
+    });
+  }
+
+  async function matchWidth(fromOtherWindow) {
+    if (syncing || !syncOn() || !panel.visible() || !panelWidth) return;
+    const t = readTarget();
+    if (!t || t.from === selfId || Math.abs(t.width - panelWidth) <= WIDTH_STEP / 2) return;
+    // A change from another window only applies here if this window is in the background,
+    // so we never move the side bar under someone who is working in this window.
+    if (fromOtherWindow && vscode.window.state.focused) return;
+    const restoreFocus = !vscode.window.state.focused;
+    const run = (c) => vscode.commands.executeCommand(c).then(undefined, (e) => store.log(`width sync: ${c} failed: ${e.message}`));
+    syncing = true;
+    try {
+      await run('vsTracker.panel.focus');
+      for (let i = 0; i < 12; i++) {
+        const diff = t.width - panelWidth;
+        if (Math.abs(diff) <= WIDTH_STEP / 2) break;
+        const before = panelWidth;
+        await run(diff > 0 ? 'workbench.action.increaseViewSize' : 'workbench.action.decreaseViewSize');
+        const after = await nextWidth(500);
+        if (after == null || after === before) break; // at the side bar's min or max
+      }
+      if (restoreFocus) await run('workbench.action.focusActiveEditorGroup');
+    } finally {
+      syncing = false;
+      quietUntil = Date.now() + 1500;
+    }
+  }
+
+  // ---- Reload all windows ----
+  const startedAt = Date.now();
+  let reloadPending = false;
+
+  function checkReloadRequest() {
+    let req;
+    try { req = JSON.parse(fs.readFileSync(RELOAD_REQUEST, 'utf8')); } catch { return; }
+    if (req.ts > startedAt && Date.now() - req.ts < RELOAD_EXPIRY_MS) reloadPending = true;
+  }
+
+  function maybeReload() {
+    if (!reloadPending) return;
+    const self = windows.find((w) => w.id === selfId);
+    if (self && self.sessions.some((x) => BUSY.has(x.state === 'done' && x.seen ? 'idle' : x.state))) return;
+    reloadPending = false;
+    store.log('reloading for reload-all request');
+    vscode.commands.executeCommand('workbench.action.reloadWindow');
+  }
+
   let timer = null;
   function scheduleRefresh() {
     clearTimeout(timer);
@@ -184,6 +282,8 @@ function activate(context) {
     const watcher = fs.watch(store.ROOT, (_, name) => {
       if (name === path.basename(docs.DOCS_FILE)) scheduleRefresh();
       else if (name === path.basename(FOCUS_REQUEST)) handleFocusRequest();
+      else if (name === path.basename(RELOAD_REQUEST)) { checkReloadRequest(); setTimeout(maybeReload, 1000); }
+      else if (name === path.basename(WIDTH_TARGET)) setTimeout(() => matchWidth(true), 100);
     });
     context.subscriptions.push({ dispose: () => watcher.close() });
   } catch {}
@@ -202,11 +302,11 @@ function activate(context) {
   if (process.env.VS_TRACKER_DEMO) setTimeout(demoLayout, 4000);
   const beat = setInterval(heartbeat, store.HEARTBEAT_MS);
   docs.maybeScan(context.extensionPath);
-  const tick = setInterval(() => { refresh(); docs.maybeScan(context.extensionPath); }, 5_000); // ages, stale windows, documents
+  const tick = setInterval(() => { refresh(); docs.maybeScan(context.extensionPath); maybeReload(); }, 5_000); // ages, stale windows, documents
   context.subscriptions.push(
     { dispose: () => { clearInterval(beat); clearInterval(tick); clearTimeout(timer); } },
     vscode.workspace.onDidChangeWorkspaceFolders(heartbeat),
-    vscode.window.onDidChangeWindowState((s) => { if (s.focused) { refresh(); if (process.env.VS_TRACKER_DEMO) demoView(); } }),
+    vscode.window.onDidChangeWindowState((s) => { if (!s.focused) matchWidth(false); if (s.focused) { refresh(); if (process.env.VS_TRACKER_DEMO) demoView(); } }),
 
     vscode.commands.registerCommand('vsTracker.focus', async (id) => {
       const w = windows.find((x) => x.id === id);
@@ -229,6 +329,25 @@ function activate(context) {
     vscode.commands.registerCommand('vsTracker.stack', () => arrange('stack')),
     vscode.commands.registerCommand('vsTracker.toggleLayout', () =>
       arrange(context.globalState.get('vsTracker.layout') === 'tile' ? 'stack' : 'tile')),
+    vscode.commands.registerCommand('vsTracker.reloadAll', async () => {
+      const busy = windows.filter((w) => BUSY.has(w.state)).map((w) => w.name);
+      const msg = busy.length
+        ? `Reload all ${windows.length} VS Code windows? Idle ones reload now; ${busy.join(', ')} will reload when Claude finishes.`
+        : `Reload all ${windows.length} VS Code windows now?`;
+      if (await vscode.window.showWarningMessage(msg, { modal: true }, 'Reload') !== 'Reload') return;
+      try { fs.writeFileSync(RELOAD_REQUEST, JSON.stringify({ ts: Date.now(), from: selfId })); } catch (e) {
+        return vscode.window.showErrorMessage(`Window Tracker could not ask the windows to reload: ${e.message}`);
+      }
+      checkReloadRequest(); // fs.watch can miss our own write
+    }),
+    vscode.commands.registerCommand('vsTracker.enablePhone', () => {
+      try {
+        hooks.setPhone(true);
+        vscode.window.showInformationMessage('New Claude sessions in every window will now show on your phone (Claude app, Code tab). For chats already open, type /rc or reload the window.');
+      } catch (e) {
+        vscode.window.showErrorMessage(`Window Tracker could not update ${hooks.SETTINGS}: ${e.message}`);
+      }
+    }),
     vscode.commands.registerCommand('vsTracker.installHooks', () => {
       try {
         hooks.install(context.extensionPath);
@@ -252,6 +371,16 @@ function activate(context) {
       'Window Tracker needs Claude Code hooks to see session status. Add them to ~/.claude/settings.json?',
       'Install hooks').then((pick) => {
       if (pick) vscode.commands.executeCommand('vsTracker.installHooks');
+    });
+  }
+
+  // Offer once to put every Claude session on the phone, unless it is already on.
+  if (hooks.installed() && !hooks.phoneOn() && !context.globalState.get('vsTracker.phoneAsked')) {
+    context.globalState.update('vsTracker.phoneAsked', true);
+    vscode.window.showInformationMessage(
+      'Show every Claude session on your phone? Questions and finished work will ping the Claude app, and you can answer from there.',
+      'Turn on', 'Not now').then((pick) => {
+      if (pick === 'Turn on') vscode.commands.executeCommand('vsTracker.enablePhone');
     });
   }
 

@@ -71,4 +71,17 @@ function uninstall() {
   writeSettings(settings);
 }
 
-module.exports = { SETTINGS, deployHookScript, installed, install, uninstall };
+// Remote Control: Claude Code's own setting that connects every new session to the
+// Claude mobile app, so a question or a finished task reaches the phone.
+function phoneOn() {
+  try { return readSettings().remoteControlAtStartup === true; } catch { return false; }
+}
+
+function setPhone(on) {
+  const settings = readSettings();
+  settings.remoteControlAtStartup = !!on;
+  if (on) settings.inputNeededNotifEnabled = true; // push when a session needs an answer
+  writeSettings(settings);
+}
+
+module.exports = { SETTINGS, deployHookScript, installed, install, uninstall, phoneOn, setPhone };

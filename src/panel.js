@@ -223,6 +223,18 @@ function html(cspSource) {
   });
   setInterval(render, 5000);
   vscode.postMessage({ type: 'ready' });
+
+  // Report the panel's width so the extension can keep every window's side bar the same.
+  // The first report after the panel loads is marked initial: that is not a drag.
+  let lastWidth = 0;
+  function reportWidth(initial) {
+    const width = window.innerWidth;
+    if (!width || (width === lastWidth && !initial)) return;
+    lastWidth = width;
+    vscode.postMessage({ type: 'width', width, initial });
+  }
+  window.addEventListener('resize', () => reportWidth(false));
+  reportWidth(true);
 </script>
 </body>
 </html>`;

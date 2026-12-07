@@ -2,7 +2,7 @@
   "name": "window-tracker",
   "displayName": "DataTale Window Tracker",
   "description": "See every open VS Code window and what its Claude Code session is doing: working, asking you a question, needs input, or done. Click to jump straight to it.",
-  "version": "1.0.1",
+  "version": "1.0.3",
   "publisher": "datatale",
   "author": {
     "name": "Warren Dean, DataTale"
@@ -91,6 +91,15 @@
         "title": "Window Tracker: Toggle Tile / Stack"
       },
       {
+        "command": "vsTracker.reloadAll",
+        "title": "Window Tracker: Reload All Windows (When Claude Is Idle)",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "vsTracker.enablePhone",
+        "title": "Window Tracker: Show Every Claude Session On My Phone"
+      },
+      {
         "command": "vsTracker.installHooks",
         "title": "Window Tracker: Install Claude Hooks"
       },
@@ -115,6 +124,16 @@
           "command": "vsTracker.refresh",
           "when": "view == vsTracker.panel",
           "group": "navigation@3"
+        },
+        {
+          "command": "vsTracker.reloadAll",
+          "when": "view == vsTracker.panel",
+          "group": "more@1"
+        },
+        {
+          "command": "vsTracker.enablePhone",
+          "when": "view == vsTracker.panel",
+          "group": "more@2"
         }
       ],
       "commandPalette": [
@@ -142,6 +161,11 @@
           "type": "boolean",
           "default": true,
           "description": "When you switch to a window from Window Tracker, put the cursor in its Claude Code chat box."
+        },
+        "vsTracker.syncWidth": {
+          "type": "boolean",
+          "default": true,
+          "description": "Keep the Window Tracker side bar the same width in every window. Drag it wider or narrower in one window and the others follow (to within 30 pixels, the finest step VS Code allows)."
         }
       }
     }

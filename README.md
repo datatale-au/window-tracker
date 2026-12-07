@@ -39,6 +39,18 @@ Clicking a window brings it to the front **and puts the cursor in its Claude Cod
 - **Stack all on this screen** maximises them all on the current monitor; switch between them from the panel.
 - `Ctrl+Alt+L` toggles between the two.
 
+## Same width everywhere
+
+Drag the tracker side bar wider or narrower in one window and every other window follows. New windows open at the same width. VS Code only resizes a side bar in 60-pixel steps, so the windows match to within 30 pixels. A window you are working in is left alone until you switch away from it. Turn this off with `vsTracker.syncWidth`.
+
+## On your phone
+
+**Show Every Claude Session On My Phone** (panel `...` menu) turns on Claude Code's Remote Control for every new session, so questions and finished work ping the Claude mobile app and you can answer from there. It needs a claude.ai subscription and the Claude app signed in to the same account.
+
+## Reload all windows
+
+**Reload All Windows** (panel `...` menu) reloads every VS Code window, for example after updating an extension. A window whose Claude is busy waits until it is idle, so no work is cut off.
+
 ## Getting started
 
 1. Install the extension.
@@ -65,6 +77,7 @@ Everything stays on your computer. Nothing is sent anywhere.
 |---|---|---|
 | `vsTracker.notify` | `true` | Pop-up when another window starts waiting on you |
 | `vsTracker.focusClaudeInput` | `true` | Put the cursor in Claude's chat box when switching windows |
+| `vsTracker.syncWidth` | `true` | Keep the tracker side bar the same width in every window |
 
 ## About
 
